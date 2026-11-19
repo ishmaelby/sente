@@ -1,0 +1,8 @@
+# Copy this file to terraform.tfvars and change the values.
+github_repository = "YOUR-GITHUB-USERNAME/sente"
+aws_region        = "us-east-1"
+project           = "sente"
+deploy_branch     = "main"
+
+# Set to false if `terraform apply` says the GitHub OIDC provider already exists.
+create_github_oidc_provider = true

@@ -1,0 +1,25 @@
+# Build output (created by npm run build / the pipeline)
+dist/
+
+# Terraform: providers, local state and plans must never be committed
+**/.terraform/*
+*.tfstate
+*.tfstate.*
+*.tfplan
+tfplan
+crash.log
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+.terraform.tfstate.lock.info
+
+# Bootstrap variables contain your GitHub repo name; the example file is committed instead
+infra/bootstrap/terraform.tfvars
+
+# OS / editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+node_modules/

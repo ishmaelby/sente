@@ -1,0 +1,129 @@
+# Continuous Delivery: runs only when code reaches the approved branch (main),
+# normally by merging a reviewed pull request. It re-runs CI, then provisions
+# infrastructure with Terraform and publishes the new version of Sente.
+name: Deploy to AWS
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch: # allows a manual run from the Actions tab
+
+# Never run two deployments at the same time
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  TF_VERSION: "1.16.5"
+  NODE_VERSION: "24"
+  AWS_REGION: ${{ vars.AWS_REGION }}
+  TF_IN_AUTOMATION: "true"
+  TF_VAR_github_repository: ${{ github.repository }}
+
+jobs:
+  ci:
+    name: CI checks
+    uses: ./.github/workflows/ci.yml
+
+  deploy:
+    name: Terraform apply and publish
+    needs: ci
+    runs-on: ubuntu-latest
+    environment:
+      name: production
+      url: ${{ steps.tf.outputs.website_url }}
+    permissions:
+      contents: read
+      id-token: write # lets GitHub issue an OIDC token that AWS trusts
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check out code
+        uses: actions/checkout@v6
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Build Sente with version and build identifier
+        id: build
+        run: |
+          BUILD_ID="${{ github.run_number }}-${GITHUB_SHA::7}"
+          echo "build_id=$BUILD_ID" >> "$GITHUB_OUTPUT"
+          BUILD_ID="$BUILD_ID" npm run build
+
+      - name: Sign in to AWS with OIDC (no stored keys)
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+          role-session-name: sente-deploy-${{ github.run_id }}
+
+      - name: Set up Terraform
+        uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+          terraform_wrapper: false
+
+      - name: Terraform init (remote S3 state)
+        working-directory: infra/app
+        run: terraform init -input=false -backend-config="bucket=${{ vars.TF_STATE_BUCKET }}"
+
+      - name: Terraform plan
+        working-directory: infra/app
+        run: terraform plan -input=false -out=tfplan
+
+      - name: Terraform apply
+        working-directory: infra/app
+        run: terraform apply -input=false -auto-approve tfplan
+
+      - name: Read Terraform outputs
+        id: tf
+        working-directory: infra/app
+        run: |
+          echo "bucket=$(terraform output -raw site_bucket_name)" >> "$GITHUB_OUTPUT"
+          echo "distribution_id=$(terraform output -raw cloudfront_distribution_id)" >> "$GITHUB_OUTPUT"
+          echo "website_url=$(terraform output -raw website_url)" >> "$GITHUB_OUTPUT"
+
+      - name: Upload app files to S3
+        env:
+          BUCKET: ${{ steps.tf.outputs.bucket }}
+        run: |
+          # Icons: cache for a long time
+          aws s3 sync dist/ "s3://$BUCKET/" --delete \
+            --exclude "*.html" --exclude "*.js" --exclude "*.json" --exclude "*.webmanifest" \
+            --cache-control "public, max-age=604800"
+          # App code and version info: always check for a newer copy
+          aws s3 sync dist/ "s3://$BUCKET/" \
+            --exclude "*" --include "*.html" --include "*.js" --include "*.json" \
+            --cache-control "no-cache"
+          aws s3 cp dist/manifest.webmanifest "s3://$BUCKET/manifest.webmanifest" \
+            --content-type "application/manifest+json" --cache-control "no-cache"
+
+      - name: Invalidate CloudFront cache
+        run: |
+          aws cloudfront create-invalidation \
+            --distribution-id "${{ steps.tf.outputs.distribution_id }}" \
+            --paths "/*" --query "Invalidation.Id" --output text
+
+      - name: Smoke test the live website
+        env:
+          URL: ${{ steps.tf.outputs.website_url }}
+          EXPECTED: ${{ steps.build.outputs.build_id }}
+        run: |
+          for i in $(seq 1 30); do
+            LIVE=$(curl -fsS "$URL/version.json?nocache=$RANDOM" | jq -r .buildId || true)
+            echo "Attempt $i: live build = ${LIVE:-none}, expected = $EXPECTED"
+            if [ "$LIVE" = "$EXPECTED" ]; then
+              echo "### Deployed Sente build $EXPECTED" >> "$GITHUB_STEP_SUMMARY"
+              echo "Live at $URL" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            sleep 20
+          done
+          echo "The website did not show the new build in time" && exit 1

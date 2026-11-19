@@ -1,0 +1,75 @@
+# Continuous Integration: runs on every push to a feature branch and on every
+# pull request into main. It never touches AWS, so it needs no credentials.
+# deploy.yml also calls this workflow before deploying (workflow_call).
+name: CI
+
+on:
+  push:
+    branches-ignore: [main]
+  pull_request:
+    branches: [main]
+  workflow_call:
+
+permissions:
+  contents: read
+
+env:
+  TF_VERSION: "1.16.5"
+  NODE_VERSION: "24"
+
+jobs:
+  app-tests:
+    name: App tests and build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out code
+        uses: actions/checkout@v6
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Run unit and build tests
+        run: npm test
+
+      - name: Build the app with a build identifier
+        shell: bash
+        run: |
+          # Build ID = workflow run number + first 7 characters of the commit
+          BUILD_ID="${{ github.run_number }}-${GITHUB_SHA::7}" npm run build
+          cat dist/version.json
+
+      - name: Upload build output
+        uses: actions/upload-artifact@v6
+        with:
+          name: sente-dist
+          path: dist/
+          retention-days: 7
+
+  terraform-checks:
+    name: Terraform format and validate
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out code
+        uses: actions/checkout@v6
+
+      - name: Set up Terraform
+        uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+
+      - name: Check formatting (terraform fmt)
+        run: terraform fmt -check -recursive -diff infra
+
+      - name: Validate bootstrap configuration
+        working-directory: infra/bootstrap
+        run: |
+          terraform init -backend=false -input=false
+          terraform validate
+
+      - name: Validate app configuration
+        working-directory: infra/app
+        run: |
+          terraform init -backend=false -input=false
+          terraform validate
