@@ -59,3 +59,7 @@ cd infra/app && terraform fmt -check && terraform init -backend=false && terrafo
 cd infra/app && terraform init -backend-config="bucket=<state bucket>" && terraform destroy
 cd ../bootstrap && terraform apply -var allow_state_bucket_destroy=true && terraform destroy
 ```
+
+# Sente Expense Manager
+
+**Group number: 4**
