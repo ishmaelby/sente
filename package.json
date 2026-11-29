@@ -1,6 +1,6 @@
 {
   "name": "sente",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Sente: personal expense manager in Uganda Shillings (UGX), deployed to AWS with Terraform and GitHub Actions",
   "private": true,
   "license": "MIT",
