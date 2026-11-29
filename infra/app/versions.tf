@@ -13,7 +13,7 @@ terraform {
   #   terraform init -backend-config="bucket=<state bucket name>"
   backend "s3" {
     key          = "sente/app/terraform.tfstate"
-    region       = "us-east-1"
+    region       = "eu-north-1"
     encrypt      = true
     use_lockfile = true # S3 lock file stops two people/pipelines changing infrastructure at once
   }
