@@ -1,4 +1,4 @@
-aws_region  = "us-east-1"
+aws_region  = "eu-north-1"
 project     = "sente"
 environment = "production"
 price_class = "PriceClass_All"

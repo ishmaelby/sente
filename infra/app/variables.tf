@@ -1,7 +1,7 @@
 variable "aws_region" {
   description = "AWS Region for the website bucket"
   type        = string
-  default     = "us-east-1"
+  default     = "eu-north-1"
 }
 
 variable "project" {
